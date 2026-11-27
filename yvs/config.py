@@ -15,7 +15,7 @@ DEFAULTS = {
         "lang": "en",
         "pages_per_query": 2,
         "duration_filter": None,      # null | "short" | "medium" | "long"
-        "hd_filter": True,            # sends hd=1
+        "hd_filter": False,           # ignored: Yandex returns nothing with hd=1; HD is checked per video
         "within": None,               # date period code, see API_MAP.md (null = any time)
         "family": "moderate",         # off | moderate | strict
         "delay_seconds": [2.5, 5.0],  # random pause between API calls

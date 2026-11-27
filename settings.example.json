@@ -5,7 +5,7 @@
     "lang": "en",
     "pages_per_query": 2,
     "duration_filter": null,
-    "hd_filter": true,
+    "hd_filter": false,
     "within": null,
     "family": "moderate",
     "delay_seconds": [

@@ -56,7 +56,7 @@ def test_request_params(monkeypatch):
         seen.update(params); return R()
     monkeypatch.setattr(c.s, "get", fake_get)
     vids = c.search("f-16", pages=1, duration="long", hd=True, within=2)
-    assert seen["format"] == "json" and seen["hd"] == 1 and seen["duration"] == "long" and seen["within"] == 2
+    assert seen["format"] == "json" and "hd" not in seen and seen["duration"] == "long" and seen["within"] == 2
     assert json.loads(seen["request"])["blocks"][0]["block"] == "video-app"
     assert len(vids) == 3
 
@@ -85,7 +85,27 @@ def test_strategy_fallback(monkeypatch):
     monkeypatch.setattr(c, "_run_strategy", fake_run)
     monkeypatch.setattr(c, "_save_raw", lambda *a: None)
     vids, _ = c.search_page("f-16", hd=True)
-    assert calls == ["json", "json+ctx", "json-nohd", "html"] and len(vids) == 3 and c.strategy == "html"
+    assert calls == ["json+ctx", "json", "html"] and len(vids) == 3 and c.strategy == "html"
     calls.clear()
     c.search_page("other", hd=True)
     assert calls[0] == "html"          # remembered
+
+
+def test_dict_items_and_renamed_fields():
+    """Yandex's Nov-2026 shape: items/dups as id-keyed dicts, fields under other names."""
+    d = {"results": {"search": {"hasNextPage": True}, "clips": {
+        "items": {
+            "v1": {"title": "Drone strike full video", "player": {"poster": "//avatars.mds.yandex.net/i?id=1"},
+                   "source": {"pageUrl": "https://www.youtube.com/watch?v=AAA111", "host": "youtube.com"}},
+            "v2": {"meta": {"name": "FPV footage"}, "links": {"href": "https://rutube.ru/video/abc/"}},
+        },
+        "dups": {"v1": {"stats": {"duration": {"value": 754}, "viewCount": 12000}, "publicationDate": "2025-03-01T00:00:00Z"},
+                 "v2": {"duration": "12:05"}},
+    }}}
+    YandexVideoClient._logged_sample = False
+    vids, nxt = YandexVideoClient.parse(d, "drone")
+    assert nxt and len(vids) == 2
+    a, b = vids
+    assert a.url == "https://www.youtube.com/watch?v=AAA111" and a.duration == 754 and a.views == 12000
+    assert a.thumbnail.startswith("https://avatars") and a.title == "Drone strike full video" and a.date.startswith("2025-03-01")
+    assert b.url == "https://rutube.ru/video/abc/" and b.duration == 725
