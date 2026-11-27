@@ -18,25 +18,34 @@ from pathlib import Path
 
 import yt_dlp
 
+from .logbook import get as _getlog
 from .models import Video
+
+log = _getlog("download")
+ytlog = _getlog("yt-dlp")
 
 
 class Cancelled(Exception):
     """Raised when the user presses Stop."""
 
 
-class _QuietLogger:
-    def debug(self, msg): pass
-    def info(self, msg): pass
-    def warning(self, msg): pass
-    def error(self, msg): print(f"      yt-dlp: {msg}")
+class _YtLogger:
+    """Sends yt-dlp's own messages into the technical log (progress lines skipped)."""
+    def debug(self, msg):
+        if not msg.startswith("[download]"):
+            ytlog.debug(msg)
+    def info(self, msg):
+        if not msg.startswith("[download]"):
+            ytlog.debug(msg)
+    def warning(self, msg): ytlog.warning(msg)
+    def error(self, msg): ytlog.error(msg)
 
 
 def _base_opts(cookies_from_browser: str | None) -> dict:
     o = {
         "quiet": True,
         "no_warnings": True,
-        "logger": _QuietLogger(),
+        "logger": _YtLogger(),
         "noplaylist": True,
         "retries": 10,
         "fragment_retries": 10,
@@ -49,16 +58,28 @@ def _base_opts(cookies_from_browser: str | None) -> dict:
     return o
 
 
+_last_probe_error = ""
+
+
 def probe(url: str, cookies_from_browser: str | None = None) -> dict | None:
+    global _last_probe_error
+    _last_probe_error = ""
     try:
         with yt_dlp.YoutubeDL(_base_opts(cookies_from_browser)) as ydl:
             info = ydl.extract_info(url, download=False)
     except Exception as e:  # noqa: BLE001  (yt-dlp raises many types)
-        print(f"      probe failed: {str(e)[:160]}")
+        _last_probe_error = str(e).replace("ERROR: ", "")[:400]
+        log.warning("probe failed for %s: %s", url, _last_probe_error)
         return None
     if info and info.get("_type") == "playlist":
         entries = [e for e in info.get("entries") or [] if e]
         info = entries[0] if entries else None
+    if info:
+        fmts = info.get("formats") or []
+        heights = sorted({f.get("height") for f in fmts if f.get("height") and f.get("vcodec") not in (None, "none")})
+        log.debug("probe %s -> extractor=%s id=%s duration=%s formats=%d heights=%s live=%s",
+                  url, info.get("extractor_key"), info.get("id"), info.get("duration"), len(fmts), heights,
+                  info.get("is_live"))
     return info
 
 
@@ -86,7 +107,8 @@ def _ffprobe(path: Path) -> tuple[float | None, int | None]:
         dur = float(j["format"]["duration"])
         h = (j.get("streams") or [{}])[0].get("height")
         return dur, int(h) if h else None
-    except Exception:  # noqa: BLE001
+    except Exception as e:  # noqa: BLE001
+        log.warning("ffprobe failed on %s: %r", path, e)
         return None, None
 
 
@@ -111,9 +133,10 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
     """Returns a result dict: {status, file, height, duration, ...}."""
     if stop is not None and stop.is_set():
         raise Cancelled()
+    log.info("download start: %s [%s] want %d-%dp", v.url, v.host, min_height, max_height)
     info = probe(v.url, cookies_from_browser)
     if not info:
-        return {"status": "probe_failed"}
+        return {"status": "probe_failed", "error": _last_probe_error}
     if info.get("is_live"):
         return {"status": "skipped_live"}
     if archive and archive.exists():
@@ -124,6 +147,7 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
     v.max_height = h or None
     height_unknown = h == 0          # some hosts / direct files don't publish resolution up front
     if not height_unknown and h < min_height:
+        log.info("skip not HD: %s max %dp < %dp", v.url, h, min_height)
         return {"status": "not_hd", "height": h}
 
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -142,6 +166,7 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
     if archive:
         opts["download_archive"] = str(archive)
 
+    log.debug("yt-dlp format=%r sort=%s out=%s", opts["format"], opts["format_sort"], out_dir)
     for attempt in (1, 2):
         try:
             with yt_dlp.YoutubeDL(opts) as ydl:
@@ -156,9 +181,10 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
         except yt_dlp.utils.DownloadError as e:
             if stop is not None and stop.is_set():
                 raise Cancelled()
-            msg = str(e)
+            msg = str(e).replace("ERROR: ", "")
             if "has already been recorded in the archive" in msg:
                 return {"status": "already_downloaded"}
+            log.warning("download attempt %d failed for %s: %s", attempt, v.url, msg[:500])
             if attempt == 2:
                 return {"status": "download_failed", "error": msg[:300]}
             continue
@@ -167,6 +193,8 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
             cands = sorted(out_dir.glob(f"*[[]{res.get('id')}[]].*"))
             fp = cands[0] if cands else fp
         got, real_h = _ffprobe(fp) if fp.exists() else (None, None)
+        log.info("finished %s exists=%s size=%s ffprobe duration=%s height=%s source duration=%s",
+                 fp.name, fp.exists(), fp.stat().st_size if fp.exists() else 0, got, real_h, src_dur)
         if height_unknown and real_h and real_h < min_height:
             fp.unlink(missing_ok=True)
             return {"status": "not_hd", "height": real_h}
@@ -174,7 +202,7 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
         if complete:
             return {"status": "ok", "file": str(fp), "height": real_h or res.get("height") or h,
                     "duration": got or src_dur, "source_duration": src_dur}
-        print(f"      incomplete file ({got:.0f}s of {src_dur}s) — re-downloading")
+        log.warning("incomplete file %s (%.0fs of %ss) — re-downloading", fp.name, got or 0, src_dur)
         fp.unlink(missing_ok=True)
         opts["continuedl"] = False
         if archive:

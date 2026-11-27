@@ -32,6 +32,21 @@ Other ways to open it: double-click `Yandex Scraper.command`, or run `./run.sh g
 
 Keyboard shortcuts: ⌘1 Search, ⌘2 Library, ⌘3 Settings, ⌘4 Update.
 
+## Logs: when something goes wrong
+
+The **Logs** drawer at the bottom of Search has two tabs:
+- **Activity:** what the app is doing, step by step: queries, result counts, why results were dropped, and each download's outcome and reason.
+- **Technical:** every Yandex request (status, time, size), every DeepSeek call, every yt-dlp message, and full error tracebacks. Warnings are amber, errors red. A red dot means a new error came in.
+
+Press **Copy log**, either in the drawer or **Copy log for Claude** in the sidebar, then paste it into your chat with Claude. What gets copied:
+- app version, macOS, Python, yt-dlp and ffmpeg versions
+- your settings
+- the activity and technical logs
+
+Your API key and Mac username are removed before anything is copied.
+
+**Save log** writes the same report to `logs/` and shows it in Finder. The full history is kept in `logs/app.log`. From Terminal, `./run.sh log` copies it too.
+
 ## Terminal (optional)
 
 ```bash
@@ -40,6 +55,7 @@ Keyboard shortcuts: ⌘1 Search, ⌘2 Library, ⌘3 Settings, ⌘4 Update.
 ./run.sh --file keywords.txt
 ./run.sh "tank convoy" --dry-run       # rank only
 ./run.sh inspect "tank convoy"         # raw API reply + field map → debug/
+./run.sh log                           # copy the log to paste to Claude
 ```
 
 ## Updating
@@ -57,7 +73,7 @@ An update pulls the latest code, installs any new requirements, refreshes yt-dlp
 ## What happens for each keyword
 
 1. **Brain (DeepSeek):** expands the keyword into 3–5 better queries.
-2. **Search:** calls the Yandex Video JSON API for each query (2 pages each), plus Brave if you added a key.
+2. **Search:** calls the Yandex Video JSON API for each query (2 pages each).
 3. **De-duplicate:** the same video found by different queries is kept once.
 4. **Hard filters** from `settings.json`: length, views, age, hosts, banned title words.
 5. **Rank:** a heuristic score (topic match, views, length, freshness, host), then DeepSeek scores the top 60 against your `brain.criteria`.

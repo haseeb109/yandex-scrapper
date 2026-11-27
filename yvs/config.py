@@ -21,7 +21,6 @@ DEFAULTS = {
         "delay_seconds": [2.5, 5.0],  # random pause between API calls
         "proxy": None,
     },
-    "brave": {"enabled": True, "count": 50, "freshness": None, "country": "US"},
     "brain": {
         "enabled": True,
         "model": "deepseek-flash",
@@ -91,6 +90,5 @@ def load_settings(path: Path | None = None) -> dict:
     s["output_dir"] = str(out if out.is_absolute() else (ROOT / out).resolve())
     s["keys"] = {
         "deepseek": os.environ.get("DEEPSEEK_API_KEY", ""),
-        "brave": os.environ.get("BRAVE_API_KEY", ""),
     }
     return s

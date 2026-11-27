@@ -38,6 +38,10 @@
       </button>
     </nav>
     <div class="side-foot">
+      <button type="button" class="copy-link" data-copy-log title="Copies system info, settings and the full log, with keys hidden">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><rect x="6.5" y="6.5" width="10" height="11" rx="2"/><path d="M13.5 6.5V4.5a2 2 0 0 0-2-2h-6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h1"/></svg>
+        Copy log for Claude
+      </button>
       <div class="keys" id="keyStatus"></div>
       <div class="version" id="versionLabel">…</div>
     </div>
@@ -110,8 +114,25 @@
       </div>
 
       <details class="activity glass" id="activity">
-        <summary><span>Activity</span><span class="activity-last" id="activityLast"></span></summary>
+        <summary>
+          <span>Logs</span>
+          <span class="err-dot" id="errDot" hidden title="Errors in the technical log"></span>
+          <span class="activity-last" id="activityLast"></span>
+          <button type="button" class="btn small" data-copy-log>Copy log</button>
+        </summary>
+        <div class="log-bar">
+          <div class="seg" id="logTabs">
+            <button type="button" data-tab="activity" class="on">Activity</button>
+            <button type="button" data-tab="tech">Technical <span class="tab-errs" id="tabErrs" hidden></span></button>
+          </div>
+          <span class="muted small" id="logHint">What the app is doing, step by step</span>
+          <div class="log-actions">
+            <button type="button" class="btn small ghost" id="clearLog">Clear</button>
+            <button type="button" class="btn small ghost" id="saveLog">Save log</button>
+          </div>
+        </div>
         <pre id="log"></pre>
+        <pre id="techLog" hidden></pre>
       </details>
     </section>
 
@@ -138,8 +159,6 @@
           <legend>Search brain</legend>
           <label class="row"><span>DeepSeek API key</span>
             <input type="password" data-key="deepseek" placeholder="sk-…"></label>
-          <label class="row"><span>Brave Search API key <em>optional</em></span>
-            <input type="password" data-key="brave" placeholder="Leave empty to skip Brave"></label>
           <label class="row stack"><span>What a good video looks like</span>
             <textarea data-path="brain.criteria" rows="3"></textarea></label>
           <label class="row"><span>Also search in</span>

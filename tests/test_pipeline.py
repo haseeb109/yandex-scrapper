@@ -50,6 +50,7 @@ def test_request_params(monkeypatch):
     seen = {}
     class R:
         url = "https://yandex.com/video/search"; status_code = 200
+        content = json.dumps(data).encode(); headers = {"Content-Type": "application/json"}
         def json(self): return data
     def fake_get(url, params=None, timeout=None, **k):
         seen.update(params); return R()

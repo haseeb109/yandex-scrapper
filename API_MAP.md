@@ -76,20 +76,3 @@ When Yandex suspects automation, it redirects to `…/showcaptcha?…` or return
 1. Open yandex.com/video in your normal browser and complete the check yourself.
 2. Wait a few minutes.
 3. Raise `yandex.delay_seconds` (for example to `[5, 10]`) and run again.
-
-## 5. Brave Search: optional second source
-
-```
-GET https://api.search.brave.com/res/v1/videos/search?q=…&count=50&freshness=pw
-Header: X-Subscription-Token: <BRAVE_API_KEY>
-```
-
-| Our field | Path |
-|---|---|
-| title / url / description | `results[].title` / `.url` / `.description` |
-| duration | `results[].video.duration` ("03:45:00") |
-| views | `results[].video.views` |
-| channel | `results[].video.creator` |
-| platform | `results[].video.publisher` |
-| thumbnail | `results[].thumbnail.src` |
-| freshness filter | `pd` / `pw` / `pm` / `py` / `YYYY-MM-DDtoYYYY-MM-DD` |

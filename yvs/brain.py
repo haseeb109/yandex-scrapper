@@ -15,7 +15,10 @@ import time
 
 import requests
 
+from .logbook import get as _getlog
 from .models import Video
+
+log = _getlog("deepseek")
 
 API = "https://api.deepseek.com/chat/completions"
 
@@ -37,18 +40,29 @@ class DeepSeekBrain:
         }
         last_err = None
         for attempt in range(3):
+            t0 = time.time()
             try:
                 r = requests.post(API, json=body, timeout=self.timeout,
                                   headers={"Authorization": f"Bearer {self.key}"})
+                log.debug("POST %s model=%s -> HTTP %s in %.1fs (prompt %d chars)", API, self.model,
+                          r.status_code, time.time() - t0, len(user))
                 if r.status_code in (429, 500, 502, 503):
+                    log.warning("DeepSeek HTTP %s (attempt %d/3), body: %s", r.status_code, attempt + 1, r.text[:300])
                     time.sleep(4 * (attempt + 1))
                     continue
+                if r.status_code >= 400:
+                    log.error("DeepSeek HTTP %s: %s", r.status_code, r.text[:500])
                 r.raise_for_status()
-                content = r.json()["choices"][0]["message"]["content"] or "{}"
+                j = r.json()
+                content = j["choices"][0]["message"]["content"] or "{}"
+                log.debug("DeepSeek usage=%s finish=%s reply=%s", j.get("usage"), j["choices"][0].get("finish_reason"),
+                          content[:400].replace("\n", " "))
                 return json.loads(content.strip() or "{}")
             except (requests.RequestException, KeyError, json.JSONDecodeError) as e:
+                log.warning("DeepSeek attempt %d/3 failed: %r", attempt + 1, e)
                 last_err = e
                 time.sleep(3)
+        log.error("DeepSeek gave up after 3 attempts: %r", last_err)
         raise RuntimeError(f"DeepSeek call failed: {last_err}")
 
     # ------------------------------------------------------------------ 1

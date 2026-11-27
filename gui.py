@@ -14,13 +14,18 @@ import sys
 import time
 import webbrowser
 
+from yvs import logbook
 from yvs.config import load_settings
 from yvs.gui_server import serve
 
 
 def main():
+    logbook.setup(console=True)
+    log = logbook.get("app")
     load_settings()  # creates settings.json / keywords.txt on first launch
+    log.info("GUI starting: %s", logbook.system_info())
     srv, port = serve()
+    log.info("server on 127.0.0.1:%s", port)
     url = f"http://127.0.0.1:{port}/"
 
     if "--browser" not in sys.argv:
@@ -34,6 +39,7 @@ def main():
             webview.start()
             return
         except Exception as e:  # noqa: BLE001
+            log.warning("native window unavailable (%r); falling back to browser", e)
             print(f"Native window unavailable ({e}); opening in your browser instead.")
 
     print(f"Yandex Scraper running at {url}  (Ctrl+C to quit)")

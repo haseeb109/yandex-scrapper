@@ -23,13 +23,14 @@ from pathlib import Path
 from typing import Callable
 
 from .brain import DeepSeekBrain
-from .brave_api import BraveVideoClient
 from .downloader import Cancelled, download
+from .logbook import get as _getlog
 from .models import Video
 from .ranker import dedupe, passes_filters, score_all
 from .yandex_api import YandexBlocked, YandexVideoClient
 
 Emit = Callable[..., None]
+log = _getlog("pipeline")
 
 
 def print_emit(kind: str, **d):
@@ -62,16 +63,13 @@ def build_clients(cfg: dict, use_brain: bool):
     y = cfg["yandex"]
     yc = YandexVideoClient(domain=y["domain"], lang=y["lang"], family=y["family"],
                            delay=tuple(y["delay_seconds"]), proxy=y["proxy"])
-    brave = None
-    if cfg["brave"]["enabled"] and cfg["keys"]["brave"]:
-        brave = BraveVideoClient(cfg["keys"]["brave"], country=cfg["brave"]["country"])
     brain = None
     if use_brain and cfg["brain"]["enabled"] and cfg["keys"]["deepseek"]:
         brain = DeepSeekBrain(cfg["keys"]["deepseek"], model=cfg["brain"]["model"])
-    return yc, brave, brain
+    return yc, brain
 
 
-def collect(keyword: str, cfg: dict, yc, brave, brain, emit: Emit = print_emit,
+def collect(keyword: str, cfg: dict, yc, brain, emit: Emit = print_emit,
             stop: threading.Event | None = None) -> list[Video]:
     b, y = cfg["brain"], cfg["yandex"]
     if brain:
@@ -97,24 +95,28 @@ def collect(keyword: str, cfg: dict, yc, brave, brain, emit: Emit = print_emit,
                             f"     Open https://{y['domain']}/video in your normal browser, complete the check there,\n"
                             f"     wait a few minutes, then run again (or raise delay_seconds in settings.json).\n")
             break
-        if brave:
-            try:
-                bv = brave.search(q, count=cfg["brave"]["count"], freshness=cfg["brave"]["freshness"])
-                emit("log", msg=f"   brave   '{q}': {len(bv)} results")
-                found += bv
-            except Exception as e:  # noqa: BLE001
-                emit("log", msg=f"   brave   '{q}': failed ({e})")
     return found
 
 
-def run_keyword(keyword: str, cfg: dict, yc, brave, brain, dry_run: bool, out_root: Path,
+def run_keyword(keyword: str, cfg: dict, yc, brain, dry_run: bool, out_root: Path,
                 emit: Emit = print_emit, stop: threading.Event | None = None) -> list[dict]:
     emit("log", msg=f"\n=== {keyword} ===")
     emit("phase", keyword=keyword, phase="searching")
     f, d = cfg["filters"], cfg["download"]
-    vids = dedupe(collect(keyword, cfg, yc, brave, brain, emit, stop))
-    kept = [v for v in vids if passes_filters(v, f)[0]]
+    vids = dedupe(collect(keyword, cfg, yc, brain, emit, stop))
+    kept, reasons = [], {}
+    for v in vids:
+        ok, why = passes_filters(v, f)
+        if ok:
+            kept.append(v)
+        else:
+            key = why.split(" (")[0]
+            reasons[key] = reasons.get(key, 0) + 1
+            log.debug("filtered out: %s — %s [%s]", why, v.title[:80], v.url)
     emit("log", msg=f"  {len(vids)} unique, {len(kept)} pass filters ({len(vids) - len(kept)} dropped)")
+    if reasons:
+        emit("log", msg="  dropped because: " + ", ".join(f"{k} ×{n}" for k, n in sorted(reasons.items(), key=lambda x: -x[1])))
+    log.info("keyword %r: %d unique, %d kept, drop reasons %s", keyword, len(vids), len(kept), reasons)
     kdir = out_root / slug(keyword)
     if not kept or (stop and stop.is_set()):
         emit("keyword_done", keyword=keyword, downloaded=0, folder=str(kdir), found=len(vids))
@@ -161,6 +163,8 @@ def run_keyword(keyword: str, cfg: dict, yc, brave, brain, dry_run: bool, out_ro
             emit("log", msg=f"      {r['status']}" + (
                 f"  {r.get('height')}p  {fmt_dur(r.get('duration'))}  {Path(r['file']).name}" if r.get("file")
                 else (f"  (max {r['height']}p)" if r.get("height") else "")))
+            if r.get("error"):
+                emit("log", msg=f"      reason: {r['error'][:240]}")
             results.append({"url": v.url, "title": v.title, **r})
             if r["status"] == "ok":
                 got += 1
@@ -183,18 +187,21 @@ def run_keyword(keyword: str, cfg: dict, yc, brave, brain, dry_run: bool, out_ro
 def run_all(kws: list[str], cfg: dict, dry_run: bool, use_brain: bool,
             emit: Emit = print_emit, stop: threading.Event | None = None) -> int:
     import time
-    yc, brave, brain = build_clients(cfg, use_brain)
+    yc, brain = build_clients(cfg, use_brain)
     emit("log", msg=f"Output: {cfg['output_dir']}")
-    emit("log", msg=f"DeepSeek brain: {'on (' + cfg['brain']['model'] + ')' if brain else 'off'}   "
-                    f"Brave: {'on' if brave else 'off'}")
+    emit("log", msg=f"DeepSeek brain: {'on (' + cfg['brain']['model'] + ')' if brain else 'off'}")
     out_root = Path(cfg["output_dir"])
     out_root.mkdir(parents=True, exist_ok=True)
+    log.info("run start: keywords=%s preview=%s brain=%s quality=%s-%sp per_keyword=%s length=%s",
+             kws, dry_run, bool(brain), cfg["download"]["min_height"], cfg["download"]["max_height"],
+             cfg["download"]["max_per_keyword"], cfg["yandex"]["duration_filter"])
     t0, total = time.time(), 0
     for kw in kws:
         if stop and stop.is_set():
             break
-        res = run_keyword(kw, cfg, yc, brave, brain, dry_run, out_root, emit, stop)
+        res = run_keyword(kw, cfg, yc, brain, dry_run, out_root, emit, stop)
         total += sum(r["status"] == "ok" for r in res)
     emit("log", msg=f"\nDone in {time.time() - t0:.0f}s — {total} new videos downloaded to {out_root}")
+    log.info("run end: %d downloaded in %.0fs, cancelled=%s", total, time.time() - t0, bool(stop and stop.is_set()))
     emit("all_done", downloaded=total, cancelled=bool(stop and stop.is_set()))
     return total

@@ -9,7 +9,11 @@ GET  /api/events?since=N    live job events (polled by the page)
 POST /api/run               {keywords[], preview, max, quality, length}
 POST /api/stop
 GET  /api/settings          current settings (+ which keys are set)
-POST /api/settings          {settings:{…}, keys:{deepseek?, brave?}}
+POST /api/settings          {settings:{…}, keys:{deepseek?}}
+GET  /api/log?since=N        technical log lines (live)
+GET  /api/log/report        full diagnostic report text
+POST /api/log/copy          copy report to clipboard (pbcopy)
+POST /api/log/save          save report to logs/ and show in Finder
 GET  /api/keywords          lines of keywords.txt
 GET  /api/library           downloaded files grouped by keyword folder
 POST /api/open              {path, reveal?}   open / reveal in Finder (only inside the output folder)
@@ -32,10 +36,11 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
-from . import updater
+from . import logbook, updater
 from .config import DEFAULTS, ROOT, load_settings
 from .pipeline import run_all
 
+log = logbook.get("gui")
 UI = ROOT / "ui"
 TOKEN = secrets.token_urlsafe(24)
 QUALITY = {"720": (720, 1080), "1080": (1080, 1080), "4k": (1080, 2160)}
@@ -58,6 +63,10 @@ class Job:
         with self.lock:
             self.events.append({"seq": len(self.events), "t": time.time(), "type": kind, **data})
 
+    def activity(self) -> list[str]:
+        with self.lock:
+            return [line for e in self.events if e["type"] == "log" for line in e["msg"].splitlines()]
+
     def since(self, n: int) -> list[dict]:
         with self.lock:
             return self.events[n:]
@@ -69,6 +78,8 @@ class Job:
             try:
                 run_all(kws, cfg, preview, True, emit=self.emit, stop=self.stop)
             except Exception as e:  # noqa: BLE001
+                log.exception("search job crashed")
+                self.emit("log", msg=f"\n  !! Error: {e!r} (full traceback in the technical log)")
                 self.emit("error", msg=str(e))
                 self.emit("all_done", downloaded=0, cancelled=False)
 
@@ -92,7 +103,7 @@ def _check_updates_bg():
 def _write_env(keys: dict):
     env = ROOT / ".env"
     lines = env.read_text().splitlines() if env.exists() else []
-    names = {"deepseek": "DEEPSEEK_API_KEY", "brave": "BRAVE_API_KEY"}
+    names = {"deepseek": "DEEPSEEK_API_KEY"}
     for k, var in names.items():
         if k not in keys or keys[k] is None:
             continue
@@ -181,8 +192,29 @@ class Handler(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return json.loads(self.rfile.read(n) or b"{}") if n else {}
 
-    # ---- GET
+    # ---- crash safety: any handler error is logged with traceback and returned as JSON
     def do_GET(self):
+        try:
+            self._get()
+        except Exception as e:  # noqa: BLE001
+            log.exception("GET %s failed", self.path.split("?")[0])
+            try:
+                self._json({"error": f"Internal error: {e}. Copy the log and send it to Claude."}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    def do_POST(self):
+        try:
+            self._post()
+        except Exception as e:  # noqa: BLE001
+            log.exception("POST %s failed", self.path)
+            try:
+                self._json({"error": f"Internal error: {e}. Copy the log and send it to Claude."}, 500)
+            except Exception:  # noqa: BLE001
+                pass
+
+    # ---- GET
+    def _get(self):
         u = urlparse(self.path)
         if u.path in ("/", "/index.html"):
             html = (UI / "index.html").read_text().replace("__TOKEN__", TOKEN)
@@ -214,6 +246,11 @@ class Handler(BaseHTTPRequestHandler):
             cfg = load_settings()
             keys = {k: bool(v) for k, v in cfg.pop("keys").items()}
             return self._json({"settings": cfg, "keys": keys})
+        if u.path == "/api/log":
+            lines, nxt = logbook.RING.since(int((q.get("since") or ["0"])[0]))
+            return self._json({"lines": lines[-3000:], "next": nxt})
+        if u.path == "/api/log/report":
+            return self._json({"text": logbook.report(activity=JOB.activity())})
         if u.path == "/api/keywords":
             f = ROOT / "keywords.txt"
             kws = [l.strip() for l in f.read_text().splitlines()
@@ -228,7 +265,7 @@ class Handler(BaseHTTPRequestHandler):
         return self._json({"error": "unknown endpoint"}, 404)
 
     # ---- POST
-    def do_POST(self):
+    def _post(self):
         u = urlparse(self.path)
         if not self._authed():
             return
@@ -247,10 +284,26 @@ class Handler(BaseHTTPRequestHandler):
                 cfg["download"]["min_height"], cfg["download"]["max_height"] = QUALITY[body["quality"]]
             length = body.get("length")
             cfg["yandex"]["duration_filter"] = length if length in ("short", "medium", "long") else None
+            log.info("run requested from GUI: %s", {k: v for k, v in body.items()})
             JOB.start(kws, cfg, bool(body.get("preview")))
             return self._json({"ok": True})
 
+        if u.path == "/api/log/copy":
+            text = logbook.report(activity=JOB.activity())
+            copied = logbook.copy_to_clipboard(text)
+            log.info("log copied to clipboard=%s (%d chars)", copied, len(text))
+            return self._json({"copied": copied, "text": text, "chars": len(text)})
+        if u.path == "/api/log/save":
+            p = logbook.save_report(logbook.report(activity=JOB.activity()))
+            _open(p, True)
+            return self._json({"ok": True, "path": str(p)})
+        if u.path == "/api/log/clear":
+            logbook.RING.clear()
+            log.info("technical log view cleared by user")
+            return self._json({"ok": True})
+
         if u.path == "/api/stop":
+            log.info("Stop pressed")
             JOB.stop.set()
             return self._json({"ok": True})
 
@@ -259,6 +312,8 @@ class Handler(BaseHTTPRequestHandler):
                 _write_env(body["keys"])
             if body.get("settings"):
                 _save_settings(body["settings"])
+            log.info("settings saved (sections: %s, keys changed: %s)", list((body.get("settings") or {}).keys()),
+                     list((body.get("keys") or {}).keys()))
             return self._json({"ok": True})
 
         if u.path == "/api/open":
@@ -276,6 +331,7 @@ class Handler(BaseHTTPRequestHandler):
             buf = io.StringIO()
             with redirect_stdout(buf):
                 changed = updater.update()
+            log.info("update run: changed=%s output=%s", changed, buf.getvalue().strip()[:800])
             if changed:
                 UPDATE.update(behind=0, log=[])
             return self._json({"updated": changed, "output": buf.getvalue()})

@@ -67,8 +67,7 @@ const refreshState = async () => {
   $("#versionLabel").textContent = `Version ${state.version}`;
   $("#outDirHint").textContent = state.output_dir.replace(/^\/Users\/[^/]+/, "~");
   $("#keyStatus").innerHTML =
-    `<span class="${state.keys.deepseek ? "on" : ""}">DeepSeek ${state.keys.deepseek ? "connected" : "not set"}</span>` +
-    `<span class="${state.keys.brave ? "on" : ""}">Brave ${state.keys.brave ? "connected" : "off"}</span>`;
+    `<span class="${state.keys.deepseek ? "on" : ""}">DeepSeek ${state.keys.deepseek ? "connected" : "not set"}</span>`;
   const b = $("#updateBadge");
   b.hidden = !state.update_behind;
   b.textContent = state.update_behind || "";
@@ -243,7 +242,7 @@ const handle = (ev) => {
     case "keyword_done":
       setPhase(ev.keyword, "done", ev.found === 0 ? "No results" : `${ev.downloaded} saved`);
       break;
-    case "error": toast(ev.msg, true); break;
+    case "error": toast(ev.msg + ". Copy log has the details", true); break;
     case "all_done":
       setRunning(false);
       toast(ev.cancelled ? "Stopped" : `Finished: ${ev.downloaded} new video${ev.downloaded === 1 ? "" : "s"} saved`);
@@ -317,7 +316,7 @@ const loadSettings = async () => {
   $$("[data-key]").forEach((el) => {
     el.value = "";
     const set = keys[el.dataset.key];
-    el.placeholder = set ? "Saved. Type to replace" : (el.dataset.key === "deepseek" ? "sk-…" : "Leave empty to skip Brave");
+    el.placeholder = set ? "Saved. Type to replace" : "sk-…";
     el.classList.toggle("saved", set);
   });
 };
@@ -390,6 +389,78 @@ $("#doUpd").addEventListener("click", async () => {
       $("#updState").textContent = "You're on the latest version";
     }
   } catch (e) { $("#updState").textContent = e.message; $("#doUpd").disabled = false; }
+});
+
+/* ---------------------------------------------------------------- logs: tabs, technical log, copy */
+let logTab = "activity", techSeq = 0, techErrors = 0;
+const techEl = $("#techLog");
+const HINTS = { activity: "What the app is doing, step by step", tech: "Every request, error and traceback. This is what helps Claude debug" };
+
+$("#logTabs").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  logTab = b.dataset.tab;
+  $$("#logTabs button").forEach((x) => x.classList.toggle("on", x === b));
+  logEl.hidden = logTab !== "activity";
+  techEl.hidden = logTab !== "tech";
+  $("#logHint").textContent = HINTS[logTab];
+  if (logTab === "tech") { techErrors = 0; $("#tabErrs").hidden = true; $("#errDot").hidden = true; pollTech(); techEl.scrollTop = techEl.scrollHeight; }
+});
+
+const lineClass = (l) => / (ERROR|CRITICAL) /.test(l) ? "e" : / WARNING /.test(l) ? "w" : / DEBUG /.test(l) ? "d" : "";
+const pollTech = async () => {
+  try {
+    const { lines, next } = await api(`/api/log?since=${techSeq}`);
+    if (next < techSeq) { techEl.textContent = ""; }   // server restarted
+    techSeq = next;
+    if (!lines.length) return;
+    const atBottom = techEl.scrollHeight - techEl.scrollTop - techEl.clientHeight < 40;
+    const frag = document.createDocumentFragment();
+    for (const l of lines) {
+      const s = document.createElement("span");
+      const c = lineClass(l);
+      if (c) s.className = c;
+      if (c === "e") techErrors++;
+      s.textContent = l + "\n";
+      frag.append(s);
+    }
+    techEl.append(frag);
+    while (techEl.childNodes.length > 3000) techEl.firstChild.remove();
+    if (atBottom || logTab === "tech") techEl.scrollTop = techEl.scrollHeight;
+    const hiddenTech = logTab !== "tech" || !$("#activity").open;
+    if (techErrors && hiddenTech) {
+      $("#tabErrs").hidden = false; $("#tabErrs").textContent = techErrors; $("#errDot").hidden = false;
+    }
+  } catch {}
+};
+setInterval(() => { if (!document.hidden) pollTech(); }, 1500);
+
+const copyText = async (text) => {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const ta = Object.assign(document.createElement("textarea"), { value: text });
+  ta.style.cssText = "position:fixed;opacity:0";
+  document.body.append(ta); ta.select();
+  const ok = document.execCommand("copy");
+  ta.remove();
+  return ok;
+};
+$$("[data-copy-log]").forEach((b) => b.addEventListener("click", async (e) => {
+  e.preventDefault(); e.stopPropagation();          // don't toggle the drawer
+  const label = b.innerHTML;
+  try {
+    const r = await api("/api/log/copy", {});
+    const ok = r.copied || await copyText(r.text);
+    toast(ok ? "Log copied. Paste it into your chat with Claude" : "Couldn't copy. Use Save log instead", !ok);
+    if (ok && b.classList.contains("btn")) { b.textContent = "Copied"; setTimeout(() => (b.innerHTML = label), 1600); }
+  } catch (err) { toast(err.message, true); }
+}));
+$("#saveLog").addEventListener("click", async () => {
+  try { const r = await api("/api/log/save", {}); toast("Log saved to " + r.path.replace(/^\/Users\/[^/]+/, "~")); }
+  catch (err) { toast(err.message, true); }
+});
+$("#clearLog").addEventListener("click", async () => {
+  if (logTab === "tech") { await api("/api/log/clear", {}); techEl.textContent = ""; techErrors = 0; }
+  else logEl.textContent = "";
 });
 
 /* ---------------------------------------------------------------- boot */

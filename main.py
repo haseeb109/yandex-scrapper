@@ -6,6 +6,7 @@ Yandex Video Scraper — keywords in, full HD videos out.
   python main.py --file keywords.txt                 # one keyword per line
   python main.py                                     # menu (search, update, inspect …)
   python main.py update                              # pull the latest version from GitHub
+  python main.py log                                 # copy the log (to paste to Claude)
   python main.py "rocket launch" --dry-run           # search + rank only, no downloads
   python main.py inspect "rocket launch"             # dump raw Yandex response + field map
 """
@@ -18,7 +19,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from yvs import updater
+from yvs import logbook, updater
 from yvs.config import ROOT, load_settings
 from yvs.pipeline import fmt_dur, fmt_views, run_all
 from yvs.schema_map import to_markdown
@@ -51,6 +52,8 @@ def main():
     ap.add_argument("--dry-run", action="store_true", help="search + rank only")
     ap.add_argument("--no-brain", action="store_true", help="skip DeepSeek")
     a = ap.parse_args()
+    logbook.setup()
+    logbook.get("cli").info("CLI start: args=%s", sys.argv[1:])
 
     cfg = load_settings(Path(a.settings) if a.settings else None)
     if a.out:
@@ -60,6 +63,9 @@ def main():
 
     if a.keywords and a.keywords[0] == "inspect":
         cmd_inspect(" ".join(a.keywords[1:]) or "test", cfg)
+        return
+    if a.keywords and a.keywords[0] == "log":
+        cmd_copy_log()
         return
     if a.keywords and a.keywords[0] == "update":
         if updater.update():
@@ -73,6 +79,14 @@ def main():
         menu(cfg, a)
         return
     run_all(kws, cfg, a.dry_run, not a.no_brain)
+
+
+def cmd_copy_log():
+    text = logbook.report()
+    path = logbook.save_report(text)
+    copied = logbook.copy_to_clipboard(text)
+    print(f"\n  {'✓ Log copied to clipboard — paste it to Claude (⌘V).' if copied else 'Could not reach the clipboard.'}")
+    print(f"  Also saved to {path}")
 
 
 def read_keyword_file(p: Path) -> list[str]:
@@ -91,6 +105,7 @@ MENU = """
   [4] Update tool{upd_short}
   [5] Inspect Yandex API response
   [6] Open downloads folder
+  [7] Copy log (to send to Claude)
   [0] Quit
 """
 
@@ -127,6 +142,8 @@ def menu(cfg: dict, a):
             out.mkdir(parents=True, exist_ok=True)
             opener = "open" if sys.platform == "darwin" else ("explorer" if os.name == "nt" else "xdg-open")
             subprocess.run([opener, str(out)])
+        elif choice == "7":
+            cmd_copy_log()
         elif choice in ("0", "q", "exit"):
             return
         input("\n  Press Enter for the menu…")

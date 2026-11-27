@@ -12,3 +12,4 @@ downloads/
 .backup/
 .ytdlp_stamp
 .DS_Store
+logs/

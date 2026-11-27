@@ -224,8 +224,20 @@ nav { display: flex; flex-direction: column; gap: 2px; }
 .activity summary::-webkit-details-marker { display: none; }
 .activity summary::before { content: "›"; display: inline-block; transition: transform .2s; color: var(--ink-2); }
 .activity[open] summary::before { transform: rotate(90deg); }
-.activity-last { font-weight: 400; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.activity pre { margin: 0; max-height: 210px; overflow: auto; padding: 0 14px 12px; font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink-2); white-space: pre-wrap; }
+.activity summary { align-items: center; }
+.activity-last { flex: 1; min-width: 0; font-weight: 400; color: var(--ink-2); overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.activity summary .btn { flex: none; font-weight: 500; }
+.err-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
+.log-bar { display: flex; align-items: center; gap: 12px; padding: 2px 14px 8px; flex-wrap: wrap; }
+.log-actions { margin-left: auto; display: flex; gap: 6px; }
+.tab-errs { display: inline-block; min-width: 16px; margin-left: 4px; padding: 0 5px; border-radius: 8px; background: var(--live); color: #fff; font-size: 10.5px; font-weight: 700; line-height: 16px; }
+.activity pre { margin: 0; height: 230px; overflow: auto; padding: 0 14px 12px; font: 11.5px/1.5 ui-monospace, "SF Mono", Menlo, monospace; color: var(--ink-2); white-space: pre-wrap; word-break: break-word; }
+#techLog .w { color: var(--warn); }
+#techLog .e { color: var(--live); font-weight: 600; }
+#techLog .d { opacity: .75; }
+.copy-link { display: flex; align-items: center; gap: 8px; width: 100%; padding: 7px 8px; margin: 0 -8px; border: 0; border-radius: var(--r-ctl); background: transparent; color: var(--ink-2); font-size: 12px; text-align: left; }
+.copy-link:hover { background: var(--fill); color: var(--ink); }
+.copy-link svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- other views */
 .view-head { display: flex; align-items: center; justify-content: space-between; padding: 10px 6px 2px; }

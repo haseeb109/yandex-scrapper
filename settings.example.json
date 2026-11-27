@@ -14,12 +14,6 @@
     ],
     "proxy": null
   },
-  "brave": {
-    "enabled": true,
-    "count": 50,
-    "freshness": null,
-    "country": "US"
-  },
   "brain": {
     "enabled": true,
     "model": "deepseek-flash",

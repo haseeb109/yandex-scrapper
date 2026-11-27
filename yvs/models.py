@@ -10,7 +10,7 @@ from urllib.parse import urlparse, urlunparse, parse_qsl, urlencode
 
 @dataclass
 class Video:
-    source: str                    # "yandex" | "brave"
+    source: str                    # "yandex"
     query: str                     # the search query that found it
     title: str
     url: str                       # page URL on the hosting site (youtube, vk, rutube, dzen...)
