@@ -17,14 +17,27 @@ Response (JSON):
     results.clips.items[i]                                     -> card: title, preview, related_url
     results.clips.dups[i]                                      -> metadata: duration, views, date, host/channel
 
+Yandex changes what this endpoint needs from time to time, so search_page() tries
+several request styles ("strategies") and remembers the first one that returns videos:
+    json      the plain JSON call above
+    json+ctx  same, plus tmpl_version / serpid / yu taken live from the Yandex page,
+              with browser-style headers
+    json-nohd json+ctx without the hd=1 filter
+    html      the normal search page; results are read from the JSON embedded in it
+Empty replies are saved to logs/yandex_raw/ so they can be inspected.
+
 The full field map is in API_MAP.md. Run `python main.py inspect "<keyword>"`
-to dump a live response and regenerate the map on your own machine.
+to try every strategy and save each raw reply.
 """
 from __future__ import annotations
 
+import html as _html
 import json
 import random
+import re
 import time
+from datetime import datetime
+from pathlib import Path
 from typing import Any
 
 import requests
@@ -44,6 +57,10 @@ DURATION_VALUES = {"short", "medium", "long"}     # <10 min, 10-60 min, >60 min 
 
 
 log = _getlog("yandex")
+RAW_DIR = Path(__file__).resolve().parent.parent / "logs" / "yandex_raw"
+STRATEGIES = ("json", "json+ctx", "json-nohd", "html")
+_TMPL_RE = re.compile(r"releases[-/]frontend[-/]video[-/]v\d[\w.\-]*")
+_SERPID_RE = re.compile(r'"?serpid"?\s*[:=]\s*"?([0-9a-zA-Z\-]{20,})')
 
 
 class YandexBlocked(RuntimeError):
@@ -73,6 +90,8 @@ class YandexVideoClient:
         exp = int(time.time()) + 365 * 86400
         self.s.cookies.set("yp", f"{exp}.sp.family:{FAMILY.get(family, 1)}", domain=f".{domain}")
         self._warmed = False
+        self.ctx: dict[str, str] = {}          # tmpl_version / serpid scraped from the page
+        self.strategy: str | None = None       # first strategy that returned videos
 
     # ------------------------------------------------------------ transport
     def _throttle(self):
@@ -86,13 +105,44 @@ class YandexVideoClient:
         if self._warmed:
             return
         try:
-            r = self.s.get(self.home, timeout=self.timeout,
-                           headers={"Accept": "text/html,application/xhtml+xml"})
+            r = self.s.get(self.home, timeout=self.timeout, headers=self._html_headers())
             log.debug("warm-up GET %s -> HTTP %s, final url %s, cookies: %s", self.home, r.status_code, r.url,
                       sorted(self.s.cookies.keys()))
+            self._learn_ctx(r.text)
         except requests.RequestException as e:
             log.warning("warm-up GET %s failed: %r", self.home, e)
         self._warmed = True
+
+    def _html_headers(self) -> dict:
+        return {"Accept": "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8",
+                "X-Requested-With": None, "Sec-Fetch-Dest": "document", "Sec-Fetch-Mode": "navigate",
+                "Sec-Fetch-Site": "same-origin", "Upgrade-Insecure-Requests": "1"}
+
+    def _learn_ctx(self, page: str):
+        """Pull the frontend build id and serp id out of a Yandex HTML page."""
+        if not page:
+            return
+        m = _TMPL_RE.search(page)
+        if m:
+            self.ctx["tmpl_version"] = m.group(0).replace("/", "-")
+        m = _SERPID_RE.search(page)
+        if m:
+            self.ctx["serpid"] = m.group(1)
+        log.debug("page context: %s (page %d bytes)", self.ctx or "nothing found", len(page))
+
+    @staticmethod
+    def _save_raw(strategy: str, text: str, query: str, ext: str):
+        try:
+            RAW_DIR.mkdir(parents=True, exist_ok=True)
+            safe = re.sub(r"[^\w]+", "_", query)[:40]
+            p = RAW_DIR / f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{strategy.replace('+', '_')}_{safe}.{ext}"
+            p.write_text(text, encoding="utf-8")
+            files = sorted(RAW_DIR.iterdir())
+            for old in files[:-16]:                       # keep the newest 16
+                old.unlink(missing_ok=True)
+            log.info("saved raw %s reply (%d bytes) to %s", strategy, len(text), p.name)
+        except OSError as e:
+            log.warning("could not save raw reply: %r", e)
 
     @staticmethod
     def _check_blocked(resp: requests.Response, data: Any):
@@ -105,7 +155,7 @@ class YandexVideoClient:
 
     def raw_search(self, text: str, page: int = 0, duration: str | None = None,
                    hd: bool = False, within: str | int | None = None,
-                   extra_params: dict | None = None) -> dict:
+                   extra_params: dict | None = None, headers: dict | None = None) -> dict:
         """One API call. Returns the decoded JSON exactly as Yandex sent it."""
         self._warm_up()
         params: dict[str, Any] = {
@@ -134,7 +184,8 @@ class YandexVideoClient:
             self._throttle()
             t0 = time.time()
             try:
-                resp = self.s.get(self.base, params=params, timeout=self.timeout)
+                resp = self.s.get(self.base, params=params, timeout=self.timeout, headers=headers)
+                self.last_text = resp.text
             except requests.RequestException as e:
                 log.warning("GET %s params=%s attempt %d failed after %.1fs: %r",
                             self.base, shown, attempt + 1, time.time() - t0, e)
@@ -258,12 +309,106 @@ class YandexVideoClient:
                       list(dups[0].keys())[:30] if isinstance(dups, list) and dups and isinstance(dups[0], dict) else "-")
         return videos, has_next
 
+    # ------------------------------------------------------------ strategies
+    def _html_search(self, text: str, page: int, duration, hd, within) -> dict:
+        """Fetch the normal search page and lift the results JSON embedded in it."""
+        self._warm_up()
+        params: dict[str, Any] = {"text": text, "p": page}
+        if duration:
+            params["duration"] = duration
+        if hd:
+            params["hd"] = 1
+        if within not in (None, "", "any"):
+            params["within"] = within
+        self._throttle()
+        t0 = time.time()
+        resp = self.s.get(self.base, params=params, timeout=self.timeout, headers=self._html_headers())
+        self.last_text = resp.text
+        log.debug("GET (html) %s params=%s -> HTTP %s in %.2fs, %d bytes, final url=%s", self.base, params,
+                  resp.status_code, time.time() - t0, len(resp.content), resp.url[:200])
+        self._check_blocked(resp, None)
+        self._learn_ctx(resp.text)
+        return extract_embedded(resp.text)
+
+    def _run_strategy(self, name: str, text: str, page: int, duration, hd, within) -> dict:
+        if name == "html":
+            return self._html_search(text, page, duration, hd, within)
+        extra, headers = None, None
+        if name in ("json+ctx", "json-nohd"):
+            self._warm_up()
+            yu = self.s.cookies.get("yandexuid")
+            extra = {k: v for k, v in {"tmpl_version": self.ctx.get("tmpl_version"), "serpid": self.ctx.get("serpid"),
+                                       "yu": yu, "ncrnd": random.randint(1000, 9999), "parent-reqid": ""}.items()
+                     if v is not None}
+            headers = {"X-Requested-With": None, "Accept": "application/json, text/plain, */*",
+                       "Sec-Fetch-Dest": "empty", "Sec-Fetch-Mode": "cors", "Sec-Fetch-Site": "same-origin"}
+        return self.raw_search(text, page=page, duration=duration, hd=hd and name != "json-nohd",
+                               within=within, extra_params=extra, headers=headers)
+
+    def search_page(self, text: str, page: int = 0, duration: str | None = None, hd: bool = False,
+                    within: str | int | None = None) -> tuple[list[Video], bool]:
+        """One page of results. Tries strategies until one returns videos, then sticks with it."""
+        order = list(STRATEGIES)
+        if self.strategy:
+            order.remove(self.strategy)
+            order.insert(0, self.strategy)
+            if page > 0:
+                order = [self.strategy]          # later pages: an empty page just means the end
+        if not hd:
+            order = [s for s in order if s != "json-nohd"]
+        last_err: Exception | None = None
+        for name in order:
+            try:
+                data = self._run_strategy(name, text, page, duration, hd, within)
+                vids, has_next = self.parse(data, text)
+            except YandexBlocked as e:
+                if "showcaptcha" in str(e) or "captcha" in str(e).lower():
+                    raise                              # a real CAPTCHA: stop, don't hammer Yandex
+                last_err, vids, has_next = e, [], False
+            except (RuntimeError, ValueError, requests.RequestException) as e:
+                log.warning("strategy %s failed for %r: %r", name, text, e)
+                last_err, vids, has_next = e, [], False
+            log.info("strategy %-9s -> %d videos for %r (page %d)", name, len(vids), text, page)
+            if vids:
+                if self.strategy != name:
+                    log.info("using strategy %r from now on", name)
+                self.strategy = name
+                return vids, has_next
+            if getattr(self, "last_text", ""):
+                self._save_raw(name, self.last_text, text, "html" if name == "html" else "json")
+        if last_err and not isinstance(last_err, YandexBlocked):
+            log.warning("all strategies returned nothing for %r (last error %r)", text, last_err)
+        return [], False
+
     def search(self, text: str, pages: int = 1, **filters) -> list[Video]:
         out: list[Video] = []
         for p in range(pages):
-            data = self.raw_search(text, page=p, **filters)
-            vids, has_next = self.parse(data, text)
+            vids, has_next = self.search_page(text, page=p, **filters)
             out.extend(vids)
             if not has_next or not vids:
                 break
         return out
+
+
+def extract_embedded(page: str) -> dict:
+    """Find the results JSON that Yandex embeds in its HTML (in a <script> or a data-attribute).
+    Returns {"results": {"clips": …, "search": …}} in the same shape as the JSON API."""
+    dec = json.JSONDecoder()
+    best: dict | None = None
+    for src in (page, _html.unescape(page)):
+        for m in re.finditer(r'"clips"\s*:\s*\{', src):
+            try:
+                obj, _ = dec.raw_decode(src, m.end() - 1)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and isinstance(obj.get("items"), (list, dict)):
+                if best is None or len(obj.get("items") or []) > len(best.get("items") or []):
+                    best = obj
+        if best and best.get("items"):
+            break
+    search: dict = {}
+    m = re.search(r'"hasNextPage"\s*:\s*(true|false)', page)
+    if m:
+        search["hasNextPage"] = m.group(1) == "true"
+    log.debug("html extract: clips with %d items found", len(best.get("items") or []) if best else 0)
+    return {"results": {"clips": best or {"items": [], "dups": []}, "search": search}}

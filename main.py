@@ -13,7 +13,6 @@ Yandex Video Scraper — keywords in, full HD videos out.
 from __future__ import annotations
 
 import argparse
-import json
 import os
 import subprocess
 import sys
@@ -27,20 +26,36 @@ from yvs.yandex_api import YandexVideoClient
 
 
 def cmd_inspect(keyword: str, cfg: dict):
+    """Try every request strategy against Yandex and save each raw reply to debug/."""
+    from yvs.yandex_api import STRATEGIES
     y = cfg["yandex"]
     yc = YandexVideoClient(domain=y["domain"], lang=y["lang"], family=y["family"],
                            delay=tuple(y["delay_seconds"]), proxy=y["proxy"])
     dbg = ROOT / "debug"
     dbg.mkdir(exist_ok=True)
-    data = yc.raw_search(keyword, page=0, duration=y["duration_filter"], hd=y["hd_filter"], within=y["within"])
-    (dbg / "raw_response.json").write_text(json.dumps(data, indent=2, ensure_ascii=False))
-    (dbg / "field_map.md").write_text(f"# Field map for '{keyword}'\n\n" + to_markdown(data))
-    vids, has_next = YandexVideoClient.parse(data, keyword)
-    print(f"{len(vids)} videos parsed, hasNextPage={has_next}")
-    for v in vids[:10]:
-        print(f"  {fmt_dur(v.duration):>7}  {fmt_views(v.views):>6}  {v.host:<14} {v.title[:70]}")
-    print(f"\nRaw JSON → {dbg / 'raw_response.json'}\nField map → {dbg / 'field_map.md'}")
-
+    print(f"Testing every request style for '{keyword}'…\n")
+    best = None
+    for name in STRATEGIES:
+        try:
+            data = yc._run_strategy(name, keyword, 0, y["duration_filter"], y["hd_filter"], y["within"])
+            vids, has_next = YandexVideoClient.parse(data, keyword)
+        except Exception as e:  # noqa: BLE001
+            print(f"  {name:<10} failed: {e}")
+            continue
+        raw = getattr(yc, "last_text", "")
+        (dbg / f"raw_{name.replace('+', '_')}.{'html' if name == 'html' else 'json'}").write_text(raw)
+        print(f"  {name:<10} {len(vids):>3} videos   ({len(raw)} bytes)")
+        if vids and best is None:
+            best = (name, data, vids)
+    print(f"\nRaw replies saved in {dbg}")
+    if best:
+        name, data, vids = best
+        (dbg / "field_map.md").write_text(f"# Field map for '{keyword}' (strategy {name})\n\n" + to_markdown(data))
+        print(f"Working style: {name}. Field map → {dbg / 'field_map.md'}")
+        for v in vids[:10]:
+            print(f"  {fmt_dur(v.duration):>7}  {fmt_views(v.views):>6}  {v.host:<14} {v.title[:70]}")
+    else:
+        print("No style returned videos. Press Copy log and send it to Claude.")
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)

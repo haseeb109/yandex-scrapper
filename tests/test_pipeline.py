@@ -50,7 +50,7 @@ def test_request_params(monkeypatch):
     seen = {}
     class R:
         url = "https://yandex.com/video/search"; status_code = 200
-        content = json.dumps(data).encode(); headers = {"Content-Type": "application/json"}
+        content = json.dumps(data).encode(); text = content.decode(); headers = {"Content-Type": "application/json"}
         def json(self): return data
     def fake_get(url, params=None, timeout=None, **k):
         seen.update(params); return R()
@@ -59,3 +59,33 @@ def test_request_params(monkeypatch):
     assert seen["format"] == "json" and seen["hd"] == 1 and seen["duration"] == "long" and seen["within"] == 2
     assert json.loads(seen["request"])["blocks"][0]["block"] == "video-app"
     assert len(vids) == 3
+
+
+def test_extract_embedded_script_and_attribute():
+    from yvs.yandex_api import extract_embedded
+    import html as h
+    clips = data["results"]["clips"]
+    page1 = "<html><script>window.__STATE__={\"x\":1,\"clips\":" + json.dumps(clips) + ",\"hasNextPage\":true}</script></html>"
+    page2 = "<div data-state=\"" + h.escape(json.dumps({"results": {"clips": clips}})) + "\"></div>"
+    for page in (page1, page2):
+        d = extract_embedded(page)
+        vids, _ = YandexVideoClient.parse(d, "f-16")
+        assert len(vids) == 3
+
+
+def test_strategy_fallback(monkeypatch):
+    c = YandexVideoClient(delay=(0, 0))
+    c._warmed = True
+    empty = {"results": {"clips": {"items": [], "dups": []}, "search": {"hasNextPage": False}}}
+    calls = []
+    def fake_run(name, text, page, duration, hd, within):
+        calls.append(name)
+        c.last_text = "{}"
+        return data if name == "html" else empty
+    monkeypatch.setattr(c, "_run_strategy", fake_run)
+    monkeypatch.setattr(c, "_save_raw", lambda *a: None)
+    vids, _ = c.search_page("f-16", hd=True)
+    assert calls == ["json", "json+ctx", "json-nohd", "html"] and len(vids) == 3 and c.strategy == "html"
+    calls.clear()
+    c.search_page("other", hd=True)
+    assert calls[0] == "html"          # remembered
