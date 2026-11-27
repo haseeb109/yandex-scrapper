@@ -1,0 +1,11 @@
+{"results":{"search":{"currentPage":0,"hasNextPage":true},
+ "clips":{"items":[
+   {"id":"a1","relatedParams":{"text":"F-16 Takeoff Full Cockpit View HD","related_url":"http://www.youtube.com/watch?v=abc123&feature=share"},"description":"Full uncut takeoff…","preview":{"posterSrc":"//avatars.mds.yandex.net/x.jpg"}},
+   {"id":"a2","relatedParams":{"text":"F-16 takeoff #shorts","related_url":"https://youtube.com/shorts/zzz999"},"description":"","preview":{}},
+   {"id":"a3","relatedParams":{"text":"Взлёт F-16 — полное видео","related_url":"https://vk.com/video-123_456"},"description":"полное видео","preview":{"posterSrc":"https://x/y.jpg"}}
+ ],
+ "dups":[
+   {"duration":{"value":845,"text":"14:05"},"views":{"text":"1.2M views"},"date":"2023-05-01T10:00:00Z","host":{"secondPart":{"name":"AirForceChannel","origUrl":"https://youtube.com/@afc"}}},
+   {"duration":{"value":31},"views":{"text":"12K"},"date":1700000000000},
+   {"duration":{"value":1260},"views":{"text":"3,4 тыс. просмотров"},"isHd":true,"host":{"secondPart":{"name":"Авиа"}}}
+ ]}}}

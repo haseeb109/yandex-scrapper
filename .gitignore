@@ -1,0 +1,14 @@
+# your private / personal files — never overwritten by updates
+.env
+settings.json
+keywords.txt
+# generated
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+debug/
+downloads/
+.backup/
+.ytdlp_stamp
+.DS_Store

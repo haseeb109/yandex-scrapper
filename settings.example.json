@@ -1,0 +1,62 @@
+{
+  "output_dir": "~/Movies/Yandex Downloads",
+  "yandex": {
+    "domain": "yandex.com",
+    "lang": "en",
+    "pages_per_query": 2,
+    "duration_filter": null,
+    "hd_filter": true,
+    "within": null,
+    "family": "moderate",
+    "delay_seconds": [
+      2.5,
+      5.0
+    ],
+    "proxy": null
+  },
+  "brave": {
+    "enabled": true,
+    "count": 50,
+    "freshness": null,
+    "country": "US"
+  },
+  "brain": {
+    "enabled": true,
+    "model": "deepseek-flash",
+    "queries_per_keyword": 4,
+    "extra_languages": [],
+    "weight": 0.65,
+    "criteria": "Original full-length footage that clearly matches the keyword. No slideshows, no reaction videos, no heavy watermarks, no shorts."
+  },
+  "filters": {
+    "min_duration_sec": 60,
+    "max_duration_sec": 7200,
+    "ideal_duration_sec": null,
+    "require_known_duration": false,
+    "min_views": 0,
+    "max_age_days": null,
+    "allowed_hosts": [],
+    "blocked_hosts": [],
+    "preferred_hosts": [
+      "youtube.com",
+      "vk.com",
+      "vkvideo.ru",
+      "rutube.ru",
+      "dzen.ru",
+      "vimeo.com"
+    ],
+    "title_must_include_any": [],
+    "title_exclude": [
+      "trailer",
+      "reaction",
+      "#shorts"
+    ]
+  },
+  "download": {
+    "max_per_keyword": 5,
+    "probe_top_n": 15,
+    "min_height": 720,
+    "max_height": 1080,
+    "cookies_from_browser": null
+  }
+}
