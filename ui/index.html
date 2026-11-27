@@ -1,0 +1,221 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Yandex Scraper</title>
+<link rel="icon" href="/ui/icon.png">
+<link rel="stylesheet" href="/ui/app.css">
+<script>window.TOKEN = "__TOKEN__"; if (location.search.includes("native=1")) document.documentElement.classList.add("native");</script>
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<div class="app">
+  <!-- sidebar -->
+  <aside class="sidebar glass">
+    <div class="brand">
+      <svg viewBox="0 0 32 32" class="brand-mark" aria-hidden="true">
+        <rect x="3" y="7" width="26" height="18" rx="5" fill="none" stroke="currentColor" stroke-width="2"/>
+        <path d="M13.5 12.2v7.6l6.4-3.8z" fill="currentColor"/>
+      </svg>
+      <span>Yandex Scraper</span>
+    </div>
+    <nav>
+      <button class="nav-item active" data-view="search" title="⌘1">
+        <svg viewBox="0 0 20 20"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>Search
+      </button>
+      <button class="nav-item" data-view="library" title="⌘2">
+        <svg viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="12" rx="2.5"/><path d="M6 4v12M14 4v12M2.5 8h3.5M2.5 12h3.5M14 8h3.5M14 12h3.5"/></svg>Library
+      </button>
+      <button class="nav-item" data-view="settings" title="⌘3">
+        <svg viewBox="0 0 20 20"><path d="M4 6h8M15 6h1M4 14h2M9 14h7"/><circle cx="13.5" cy="6" r="1.8"/><circle cx="7.5" cy="14" r="1.8"/></svg>Settings
+      </button>
+      <button class="nav-item" data-view="update" title="⌘4">
+        <svg viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-1.8-4.3M16 3.5v3.2h-3.2"/></svg>Update
+        <span class="badge" id="updateBadge" hidden></span>
+      </button>
+    </nav>
+    <div class="side-foot">
+      <div class="keys" id="keyStatus"></div>
+      <div class="version" id="versionLabel">…</div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <!-- SEARCH -->
+    <section class="view active" id="view-search">
+      <form class="finder glass" id="searchForm" autocomplete="off">
+        <label class="capsule">
+          <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.5" cy="8.5" r="5.5"/><path d="m13 13 4 4"/></svg>
+          <input id="kwInput" type="text" spellcheck="false"
+                 placeholder="f-16 takeoff cockpit, aircraft carrier landing">
+          <button type="button" class="link-btn" id="loadKwFile" title="Load keywords.txt">keywords.txt</button>
+        </label>
+
+        <div class="controls">
+          <div class="control">
+            <span class="control-label">Quality</span>
+            <div class="seg" data-name="quality">
+              <button type="button" data-v="720" class="on">720p+</button>
+              <button type="button" data-v="1080">1080p</button>
+              <button type="button" data-v="4k">Up to 4K</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-label">Length</span>
+            <div class="seg" data-name="length">
+              <button type="button" data-v="" class="on">Any</button>
+              <button type="button" data-v="short">Short</button>
+              <button type="button" data-v="medium">Medium</button>
+              <button type="button" data-v="long">Long</button>
+            </div>
+          </div>
+          <div class="control">
+            <span class="control-label">Per keyword</span>
+            <div class="stepper">
+              <button type="button" data-step="-1" aria-label="Fewer">−</button>
+              <output id="maxOut">5</output>
+              <button type="button" data-step="1" aria-label="More">+</button>
+            </div>
+          </div>
+          <label class="control toggle">
+            <span class="control-label">Preview only</span>
+            <input type="checkbox" id="previewToggle"><span class="switch"></span>
+          </label>
+          <div class="actions">
+            <button type="button" class="btn ghost" id="stopBtn" hidden>Stop</button>
+            <button type="submit" class="btn primary" id="runBtn">Find and download</button>
+          </div>
+        </div>
+      </form>
+
+      <div class="alert" id="blockedAlert" hidden>
+        <div>
+          <strong>Yandex wants a human check.</strong>
+          Open Yandex Video in your browser, complete the check, wait a few minutes, then run again.
+        </div>
+        <a class="btn small" href="https://yandex.com/video" target="_blank" rel="noopener">Open Yandex Video</a>
+      </div>
+
+      <div class="runline" id="runline" hidden></div>
+
+      <div class="sheet" id="sheet">
+        <div class="empty" id="emptyState">
+          <svg viewBox="0 0 64 48" aria-hidden="true"><rect x="2" y="6" width="60" height="36" rx="8"/><path d="M27 17v14l12-7z"/><path d="M2 14h6M2 22h6M2 30h6M56 14h6M56 22h6M56 30h6"/></svg>
+          <h2>Type a few keywords to start</h2>
+          <p>Each keyword gets its own folder of full-length HD videos in <span id="outDirHint">your downloads folder</span>.</p>
+        </div>
+      </div>
+
+      <details class="activity glass" id="activity">
+        <summary><span>Activity</span><span class="activity-last" id="activityLast"></span></summary>
+        <pre id="log"></pre>
+      </details>
+    </section>
+
+    <!-- LIBRARY -->
+    <section class="view" id="view-library">
+      <header class="view-head">
+        <h1>Library</h1>
+        <div class="head-actions">
+          <button class="btn ghost" id="refreshLib">Refresh</button>
+          <button class="btn" id="openFolder">Open folder</button>
+        </div>
+      </header>
+      <div id="libList" class="lib"></div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section class="view" id="view-settings">
+      <header class="view-head">
+        <h1>Settings</h1>
+        <div class="head-actions"><button class="btn primary" id="saveSettings">Save settings</button></div>
+      </header>
+      <form id="settingsForm" class="groups" autocomplete="off">
+        <fieldset class="group glass">
+          <legend>Search brain</legend>
+          <label class="row"><span>DeepSeek API key</span>
+            <input type="password" data-key="deepseek" placeholder="sk-…"></label>
+          <label class="row"><span>Brave Search API key <em>optional</em></span>
+            <input type="password" data-key="brave" placeholder="Leave empty to skip Brave"></label>
+          <label class="row stack"><span>What a good video looks like</span>
+            <textarea data-path="brain.criteria" rows="3"></textarea></label>
+          <label class="row"><span>Also search in</span>
+            <input type="text" data-path="brain.extra_languages" data-type="list" placeholder="Russian, Spanish"></label>
+        </fieldset>
+
+        <fieldset class="group glass">
+          <legend>Downloads</legend>
+          <label class="row"><span>Save videos to</span>
+            <input type="text" data-path="output_dir"></label>
+          <label class="row"><span>Videos to check per keyword</span>
+            <input type="number" min="1" max="100" data-path="download.probe_top_n"></label>
+          <label class="row"><span>Use my browser login for sites that need it</span>
+            <select data-path="download.cookies_from_browser">
+              <option value="">Off</option><option value="chrome">Chrome</option><option value="safari">Safari</option>
+              <option value="firefox">Firefox</option><option value="brave">Brave</option>
+            </select></label>
+        </fieldset>
+
+        <fieldset class="group glass">
+          <legend>Filters</legend>
+          <label class="row"><span>Shortest video, minutes</span>
+            <input type="number" min="0" step="0.5" data-path="filters.min_duration_sec" data-type="minutes"></label>
+          <label class="row"><span>Longest video, minutes</span>
+            <input type="number" min="0" step="1" data-path="filters.max_duration_sec" data-type="minutes"></label>
+          <label class="row"><span>Fewest views</span>
+            <input type="number" min="0" data-path="filters.min_views"></label>
+          <label class="row"><span>Newer than, days <em>empty = any age</em></span>
+            <input type="number" min="0" data-path="filters.max_age_days" data-type="nullable"></label>
+          <label class="row"><span>Only these sites <em>empty = all</em></span>
+            <input type="text" data-path="filters.allowed_hosts" data-type="list" placeholder="youtube.com, vk.com"></label>
+          <label class="row"><span>Never these sites</span>
+            <input type="text" data-path="filters.blocked_hosts" data-type="list" placeholder="tiktok.com"></label>
+          <label class="row"><span>Skip titles with</span>
+            <input type="text" data-path="filters.title_exclude" data-type="list"></label>
+        </fieldset>
+
+        <fieldset class="group glass">
+          <legend>Yandex</legend>
+          <label class="row"><span>Pages per search</span>
+            <input type="number" min="1" max="10" data-path="yandex.pages_per_query"></label>
+          <label class="row"><span>Pause between searches, seconds</span>
+            <input type="text" data-path="yandex.delay_seconds" data-type="range" placeholder="2.5 – 5"></label>
+          <label class="row"><span>Safe search</span>
+            <select data-path="yandex.family">
+              <option value="off">Off</option><option value="moderate">Moderate</option><option value="strict">Strict</option>
+            </select></label>
+          <label class="row"><span>Ask Yandex for HD results only</span>
+            <input type="checkbox" data-path="yandex.hd_filter"></label>
+        </fieldset>
+      </form>
+    </section>
+
+    <!-- UPDATE -->
+    <section class="view" id="view-update">
+      <header class="view-head"><h1>Update</h1></header>
+      <div class="update-card glass">
+        <div class="update-top">
+          <div>
+            <div class="update-state" id="updState">Checking GitHub…</div>
+            <div class="muted" id="updVersion"></div>
+          </div>
+          <div class="head-actions">
+            <button class="btn ghost" id="checkUpd">Check again</button>
+            <button class="btn primary" id="doUpd" disabled>Update now</button>
+          </div>
+        </div>
+        <ul class="changes" id="updLog"></ul>
+        <pre class="upd-out" id="updOut" hidden></pre>
+        <p class="muted small">Updating keeps your API keys, settings, keywords.txt and downloaded videos.</p>
+      </div>
+    </section>
+  </main>
+</div>
+
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<script src="/ui/app.js"></script>
+</body>
+</html>

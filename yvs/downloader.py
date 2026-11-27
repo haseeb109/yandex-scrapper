@@ -21,6 +21,10 @@ import yt_dlp
 from .models import Video
 
 
+class Cancelled(Exception):
+    """Raised when the user presses Stop."""
+
+
 class _QuietLogger:
     def debug(self, msg): pass
     def info(self, msg): pass
@@ -86,9 +90,27 @@ def _ffprobe(path: Path) -> tuple[float | None, int | None]:
         return None, None
 
 
+def _hook(progress, stop):
+    """yt-dlp progress hook -> progress(pct, speed_bytes_s, eta_s, stage); raises Cancelled on Stop."""
+    def h(d):
+        if stop is not None and stop.is_set():
+            raise Cancelled()
+        if progress is None or d.get("status") != "downloading":
+            return
+        total = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
+        pct = (d.get("downloaded_bytes", 0) / total * 100) if total else None
+        fmt = d.get("info_dict") or {}
+        stage = "audio" if fmt.get("vcodec") == "none" else "video"
+        progress(round(pct, 1) if pct is not None else None, d.get("speed"), d.get("eta"), stage)
+    return h
+
+
 def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1080,
-             cookies_from_browser: str | None = None, archive: Path | None = None) -> dict:
+             cookies_from_browser: str | None = None, archive: Path | None = None,
+             progress=None, stop=None) -> dict:
     """Returns a result dict: {status, file, height, duration, ...}."""
+    if stop is not None and stop.is_set():
+        raise Cancelled()
     info = probe(v.url, cookies_from_browser)
     if not info:
         return {"status": "probe_failed"}
@@ -115,6 +137,7 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
         "windowsfilenames": True,
         "writethumbnail": False,
         "postprocessors": [{"key": "FFmpegVideoRemuxer", "preferedformat": "mp4"}],
+        "progress_hooks": [_hook(progress, stop)],
     }
     if archive:
         opts["download_archive"] = str(archive)
@@ -128,7 +151,11 @@ def download(v: Video, out_dir: Path, min_height: int = 720, max_height: int = 1
                 if res.get("_type") == "playlist":
                     res = next((e for e in res.get("entries") or [] if e), res)
                 fp = Path(ydl.prepare_filename(res)).with_suffix(".mp4")
+        except Cancelled:
+            raise
         except yt_dlp.utils.DownloadError as e:
+            if stop is not None and stop.is_set():
+                raise Cancelled()
             msg = str(e)
             if "has already been recorded in the archive" in msg:
                 return {"status": "already_downloaded"}

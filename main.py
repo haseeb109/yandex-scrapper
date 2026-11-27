@@ -12,151 +12,17 @@ Yandex Video Scraper — keywords in, full HD videos out.
 from __future__ import annotations
 
 import argparse
-import csv
 import json
 import os
-import re
 import subprocess
 import sys
-import time
-from datetime import datetime
 from pathlib import Path
 
 from yvs import updater
-from yvs.brain import DeepSeekBrain
-from yvs.brave_api import BraveVideoClient
 from yvs.config import ROOT, load_settings
-from yvs.downloader import download
-from yvs.models import Video
-from yvs.ranker import dedupe, passes_filters, score_all
+from yvs.pipeline import fmt_dur, fmt_views, run_all
 from yvs.schema_map import to_markdown
-from yvs.yandex_api import YandexBlocked, YandexVideoClient
-
-
-def slug(s: str) -> str:
-    return re.sub(r"[^\w\-]+", "_", s.strip().lower()).strip("_")[:60] or "keyword"
-
-
-def fmt_dur(s):
-    if not s:
-        return "  ?  "
-    h, r = divmod(int(s), 3600)
-    m, sec = divmod(r, 60)
-    return f"{h}:{m:02d}:{sec:02d}" if h else f"{m}:{sec:02d}"
-
-
-def fmt_views(n):
-    if n is None:
-        return "?"
-    for unit, d in (("B", 1e9), ("M", 1e6), ("K", 1e3)):
-        if n >= d:
-            return f"{n / d:.1f}{unit}"
-    return str(n)
-
-
-def build_clients(cfg: dict, use_brain: bool):
-    y = cfg["yandex"]
-    yc = YandexVideoClient(domain=y["domain"], lang=y["lang"], family=y["family"],
-                           delay=tuple(y["delay_seconds"]), proxy=y["proxy"])
-    brave = None
-    if cfg["brave"]["enabled"] and cfg["keys"]["brave"]:
-        brave = BraveVideoClient(cfg["keys"]["brave"], country=cfg["brave"]["country"])
-    brain = None
-    if use_brain and cfg["brain"]["enabled"] and cfg["keys"]["deepseek"]:
-        brain = DeepSeekBrain(cfg["keys"]["deepseek"], model=cfg["brain"]["model"])
-    return yc, brave, brain
-
-
-def collect(keyword: str, cfg: dict, yc, brave, brain) -> list[Video]:
-    b, y = cfg["brain"], cfg["yandex"]
-    if brain:
-        queries = brain.expand_keywords(keyword, b["criteria"], b["queries_per_keyword"], b["extra_languages"])
-    else:
-        queries = [keyword]
-    print(f"  queries: {queries}")
-
-    found: list[Video] = []
-    for q in queries:
-        try:
-            vids = yc.search(q, pages=y["pages_per_query"], duration=y["duration_filter"],
-                             hd=y["hd_filter"], within=y["within"])
-            print(f"   yandex  '{q}': {len(vids)} results")
-            found += vids
-        except YandexBlocked as e:
-            print(f"\n  !! Yandex is showing a CAPTCHA / block page: {e}\n"
-                  f"     Open https://{y['domain']}/video in your normal browser, complete the check there,\n"
-                  f"     wait a few minutes, then run again (or raise delay_seconds in settings.json).\n")
-            break
-        if brave:
-            try:
-                bv = brave.search(q, count=cfg["brave"]["count"], freshness=cfg["brave"]["freshness"])
-                print(f"   brave   '{q}': {len(bv)} results")
-                found += bv
-            except Exception as e:  # noqa: BLE001
-                print(f"   brave   '{q}': failed ({e})")
-    return found
-
-
-def run_keyword(keyword: str, cfg: dict, yc, brave, brain, dry_run: bool, out_root: Path) -> list[dict]:
-    print(f"\n=== {keyword} ===")
-    f, d = cfg["filters"], cfg["download"]
-    vids = dedupe(collect(keyword, cfg, yc, brave, brain))
-    kept, dropped = [], 0
-    for v in vids:
-        ok, why = passes_filters(v, f)
-        if ok:
-            kept.append(v)
-        else:
-            dropped += 1
-    print(f"  {len(vids)} unique, {len(kept)} pass filters ({dropped} dropped)")
-    if not kept:
-        return []
-
-    score_all(kept, keyword, f)                      # heuristic first, to pick what the brain sees
-    kept.sort(key=lambda v: v.score, reverse=True)
-    if brain:
-        shortlist = kept[:60]
-        brain.rank(shortlist, keyword, cfg["brain"]["criteria"])
-        score_all(kept, keyword, f, brain_weight=cfg["brain"]["weight"])
-        kept.sort(key=lambda v: v.score, reverse=True)
-
-    print("\n  rank  score  dur      views   host            title")
-    for i, v in enumerate(kept[:15], 1):
-        print(f"  {i:>3}  {v.score:5.2f}  {fmt_dur(v.duration):>7}  {fmt_views(v.views):>6}  "
-              f"{v.host[:14]:<14}  {v.title[:60]}" + (f"  — {v.brain_reason}" if v.brain_reason else ""))
-
-    kdir = out_root / slug(keyword)
-    kdir.mkdir(parents=True, exist_ok=True)
-    stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    results = []
-
-    if not dry_run:
-        got = 0
-        print(f"\n  downloading up to {d['max_per_keyword']} videos (≥{d['min_height']}p) into {kdir}")
-        for v in kept[:d["probe_top_n"]]:
-            if got >= d["max_per_keyword"]:
-                break
-            print(f"   → {v.title[:70]}  [{v.host}]")
-            r = download(v, kdir, d["min_height"], d["max_height"], d["cookies_from_browser"],
-                         archive=out_root / ".downloaded.txt")
-            print(f"      {r['status']}" + (f"  {r.get('height')}p  {fmt_dur(r.get('duration'))}  {Path(r['file']).name}"
-                                            if r.get("file") else (f"  (max {r['height']}p)" if r.get("height") else "")))
-            results.append({"url": v.url, "title": v.title, **r})
-            if r["status"] == "ok":
-                got += 1
-
-    # save everything we found so you can re-run downloads by hand later
-    rows = [v.to_dict() for v in kept]
-    (kdir / f"results_{stamp}.json").write_text(json.dumps(
-        {"keyword": keyword, "candidates": rows, "downloads": results}, indent=2, ensure_ascii=False))
-    with open(kdir / f"results_{stamp}.csv", "w", newline="", encoding="utf-8") as fh:
-        cols = ["score", "brain_score", "heuristic_score", "title", "url", "host", "channel",
-                "duration", "views", "date", "max_height", "brain_reason", "source", "query"]
-        w = csv.DictWriter(fh, fieldnames=cols, extrasaction="ignore")
-        w.writeheader()
-        w.writerows(rows)
-    print(f"  saved results_{stamp}.json/.csv")
-    return results
+from yvs.yandex_api import YandexVideoClient
 
 
 def cmd_inspect(keyword: str, cfg: dict):
@@ -264,22 +130,6 @@ def menu(cfg: dict, a):
         elif choice in ("0", "q", "exit"):
             return
         input("\n  Press Enter for the menu…")
-
-
-def run_all(kws: list[str], cfg: dict, dry_run: bool, use_brain: bool):
-    yc, brave, brain = build_clients(cfg, use_brain)
-    print(f"Output: {cfg['output_dir']}")
-    print(f"DeepSeek brain: {'on (' + cfg['brain']['model'] + ')' if brain else 'off'}   "
-          f"Brave: {'on' if brave else 'off'}")
-    out_root = Path(cfg["output_dir"])
-    out_root.mkdir(parents=True, exist_ok=True)
-
-    t0 = time.time()
-    total = 0
-    for kw in kws:
-        res = run_keyword(kw, cfg, yc, brave, brain, dry_run, out_root)
-        total += sum(r["status"] == "ok" for r in res)
-    print(f"\nDone in {time.time() - t0:.0f}s — {total} new videos downloaded to {out_root}")
 
 
 if __name__ == "__main__":

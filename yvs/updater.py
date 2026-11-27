@@ -34,7 +34,7 @@ def is_git_checkout() -> bool:
 def version() -> str:
     if not is_git_checkout():
         return "unknown (not a git clone)"
-    r = _git("log", "-1", "--format=%h · %cd", "--date=format:%d %b %Y %H:%M")
+    r = _git("log", "-1", "--format=%h, %cd", "--date=format:%d %b %Y")
     return r.stdout.strip() or "unknown"
 
 

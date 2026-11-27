@@ -10,37 +10,43 @@ cd ~
 git clone https://github.com/haseeb109/yandex-scrapper.git
 cd yandex-scrapper
 cp .env.example .env && open -e .env      # paste your DeepSeek key, save, close
-./run.sh                                  # first run sets everything up, then shows the menu
+./run.sh install-app                      # first run sets everything up, then installs the app
 ```
 
-## Use
-
-Double-click **`Yandex Scraper.command`** in Finder, or run `./run.sh`. Either one opens this menu:
-
-```
-  [1] Search + download          (type keywords)
-  [2] Search only, no download   (preview ranking)
-  [3] Download from keywords.txt
-  [4] Update tool
-  [5] Inspect Yandex API response
-  [6] Open downloads folder
-  [0] Quit
-```
-
-You can also skip the menu:
+## Open the app
 
 ```bash
+./run.sh install-app      # once: puts "Yandex Scraper.app" in your Applications folder
+```
+
+After that, open **Yandex Scraper** from Launchpad, Spotlight or the Dock, like any other app. There's no Terminal window, and it follows your Mac's light or dark mode.
+
+Other ways to open it: double-click `Yandex Scraper.command`, or run `./run.sh gui`.
+
+| Section | What it does |
+|---|---|
+| **Search** | Type keywords (comma-separated) or load `keywords.txt`, then pick quality (720p+ / 1080p / up to 4K), length, and how many videos per keyword. Press **Find and download**. Results come in as a grid with DeepSeek's score and reason on each card, plus a live progress bar while each video downloads. Click a saved video to show it in Finder. Turn on **Preview only** to see the ranking without downloading. |
+| **Library** | Everything you've downloaded, grouped by keyword, with Play and Show in Finder |
+| **Settings** | API keys, what a good video looks like for you, download folder, filters, Yandex speed. Saves to `.env` and `settings.json`. |
+| **Update** | Shows a red badge when there's new code on GitHub. Press **Update now** and the app updates and restarts. |
+
+Keyboard shortcuts: ⌘1 Search, ⌘2 Library, ⌘3 Settings, ⌘4 Update.
+
+## Terminal (optional)
+
+```bash
+./run.sh                               # terminal menu
 ./run.sh "f-16 takeoff cockpit" "aircraft carrier landing"
 ./run.sh --file keywords.txt
 ./run.sh "tank convoy" --dry-run       # rank only
-./run.sh "tank convoy" --max 10
 ./run.sh inspect "tank convoy"         # raw API reply + field map → debug/
 ```
 
 ## Updating
 
 When new code is pushed to GitHub, update in any one of these ways:
-- menu option **[4] Update tool** (the menu shows ★ when an update is waiting)
+- in the app: **Update**, then **Update now** (a red badge means an update is waiting)
+- terminal menu option **[4] Update tool**
 - double-click **`Update.command`**
 - `./run.sh update`
 
